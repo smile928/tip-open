@@ -1,0 +1,233 @@
+# Push a version tag (for example `git tag v0.1.1 && git push origin v0.1.1`)
+# to build the Windows installer and the Apple Silicon DMG and publish them
+# as a GitHub Release. The release stays a draft until every build succeeds.
+#
+# Commit `release-notes/<version>.md` before tagging: it becomes the 更新内容
+# that Tip shows its users. How to write it: README.md → 发布说明.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  create-release:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const tag = context.ref.replace("refs/tags/", "");
+            const notesPath = `release-notes/${tag.replace(/^v/, "")}.md`;
+            let notes = fs.existsSync(notesPath) ? fs.readFileSync(notesPath, "utf8").trim() : "";
+            if (!notes) {
+              core.warning(`${notesPath} is missing: users see the generic line. Write it before tagging (README.md → 发布说明).`);
+              notes = "- 修复了一些已知问题，优化了性能和稳定性";
+            }
+            const body = [
+              "<!-- ↓ Tip 客户端「发现新版本」显示从这里到「## 下载」之前的内容，写给用户看。来源：" + notesPath + " -->",
+              "## 更新内容",
+              "",
+              notes,
+              "",
+              "<!-- ↑ 客户端显示到这里为止。下面的下载和安装说明只在 GitHub 上显示。 -->",
+              "## 下载",
+              "",
+              "- **Windows**：`Tip_*_x64-setup.exe`，双击安装。",
+              "- **macOS（Apple 芯片 M1/M2/M3/M4）**：`Tip_*_aarch64.dmg`，打开后把 Tip 拖进「应用程序」。",
+              "",
+              "## macOS 首次打开",
+              "",
+              "安装包没有经过 Apple 公证。第一次打开如果提示「已损坏」或「无法验证开发者」，在「终端」里运行一次：",
+              "",
+              "```",
+              "xattr -cr /Applications/Tip.app",
+              "```",
+              "",
+              "或者在「系统设置 → 隐私与安全性」里点「仍要打开」。",
+            ].join("\n");
+            // getReleaseByTag does not return drafts, so a rerun used to create
+            // a second draft for the same tag. Look through the list instead.
+            const { data: releases } = await github.rest.repos.listReleases({
+              ...context.repo,
+              per_page: 100,
+            });
+            const existing = releases.find((release) => release.tag_name === tag);
+            if (existing) {
+              await github.rest.repos.updateRelease({
+                ...context.repo,
+                release_id: existing.id,
+                body,
+                draft: true,
+              });
+              return existing.id;
+            }
+            const { data } = await github.rest.repos.createRelease({
+              ...context.repo,
+              tag_name: tag,
+              name: `Tip ${tag}`,
+              body,
+              draft: true,
+              prerelease: false,
+            });
+            return data.id;
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            args: --bundles nsis
+          - name: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target || 'host' }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # The installer reports this version. A tag v0.1.2 must ship 0.1.2,
+      # or the running app still says 0.1.0 and keeps offering the same update.
+      - name: Use the git tag as the app version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          node -e '
+            const fs = require("fs");
+            const version = process.argv[1];
+            if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+              console.error("tag must look like v1.2.3");
+              process.exit(1);
+            }
+            const confPath = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = version;
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+            for (const cargo of ["src-tauri/Cargo.toml"]) {
+              const text = fs.readFileSync(cargo, "utf8").replace(/^version = ".*"$/m, `version = "${version}"`);
+              fs.writeFileSync(cargo, text);
+            }
+            const pkgPath = "package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = version;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$tag"
+
+      # Install the self-signed certificate ourselves: tauri's own import is
+      # unreliable here, and `security find-identity -v` only lists identities
+      # whose certificate is trusted. `signingIdentity` in tauri.conf.json
+      # supplies the name, so no APPLE_* env vars are needed below.
+      - name: Import the signing certificate
+        if: matrix.os == 'macos-latest'
+        env:
+          CERT_P12: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$CERT_P12" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p actions build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security unlock-keychain -p actions build.keychain
+          security import "$RUNNER_TEMP/cert.p12" -k build.keychain -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions build.keychain
+          security list-keychains -d user -s build.keychain "$HOME/Library/Keychains/login.keychain-db"
+          security default-keychain -s build.keychain
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain signing/tip-signing-root.crt
+          echo "--- code signing identities:"
+          security find-identity -v -p codesigning
+
+      # Models and the ONNX Runtime DLL live outside the repository.
+      - name: Fetch OCR models
+        run: bash scripts/fetch-models.sh
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Without this, tauri falls back to an ad-hoc signature ("-"): it
+          # bundles fine, but the app then fails its own integrity check, and
+          # the macOS permission grants reset on every update.
+          APPLE_SIGNING_IDENTITY: Tip Signing Root
+          # Turns on the signature gate and the debugger block in integrity.rs.
+          # Source builds and forks leave this unset and are not gated (AGPL).
+          TIP_OFFICIAL_BUILD: "1"
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: ${{ matrix.args }}
+
+      # An ad-hoc signature builds and uploads without a single warning, so
+      # check the shipped dmg itself: the certificate has to be ours.
+      - name: Verify the macOS signature
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          dmg=$(ls src-tauri/target/*/release/bundle/dmg/*.dmg)
+          mount="$RUNNER_TEMP/dmg-mount"
+          mkdir -p "$mount"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" >/dev/null
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          app="$mount/Tip.app"
+          codesign --verify --strict --verbose=2 "$app"
+          # The same requirement the app checks for itself at startup.
+          codesign --verify \
+            -R='identifier "app.tip.translate" and certificate leaf = H"094357B8304EE4DC200799D349EBCED0249E82C2"' \
+            "$app"
+          echo "--- signature:"
+          codesign -dv --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/signature.txt"
+          if ! grep -q "Authority=Tip Signing Root" "$RUNNER_TEMP/signature.txt"; then
+            echo "::error::dmg 里的 app 不是用 Tip Signing Root 签的"
+            exit 1
+          fi
+
+  publish:
+    name: Publish release
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              ...context.repo,
+              release_id: Number("${{ needs.create-release.outputs.release_id }}"),
+              draft: false,
+            });

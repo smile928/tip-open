@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Tip 读取当前选中的文字。Cmd+C 回退会立刻恢复原来的剪贴板。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>录屏时打开麦克风开关，Tip 会把你的声音一起录进视频。</string>
+</dict>
+</plist>

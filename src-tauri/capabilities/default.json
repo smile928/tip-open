@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Tip windows that can call the core and listen for show events.",
+  "windows": ["main", "translate", "ocr", "settings", "overlay", "overlay-*", "toast", "inplace", "traymenu", "radial", "note-*", "board", "boardbar", "recbar", "pin-*", "longbar", "todo"],
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:window:allow-start-dragging"
+  ]
+}

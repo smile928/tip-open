@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/src-tauri/icons/32x32.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tip</title>
+    <script>
+      if (/Windows/i.test(navigator.userAgent)) {
+        document.documentElement.classList.add("platform-windows");
+      }
+      if (
+        location.search.indexOf("overlay=1") !== -1 ||
+        location.search.indexOf("window=overlay") !== -1 ||
+        location.search.indexOf("window=inplace") !== -1 ||
+        location.search.indexOf("window=board") !== -1 ||
+        location.search.indexOf("window=recbar") !== -1 ||
+        (location.search.indexOf("window=traymenu") !== -1 &&
+          typeof window.__TAURI_INTERNALS__ !== "undefined")
+      ) {
+        document.documentElement.classList.add("overlay-boot");
+        document.documentElement.style.background = "transparent";
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

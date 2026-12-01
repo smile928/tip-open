@@ -1,0 +1,15 @@
+<svg width="22" height="22" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <g transform="translate(12 12) scale(.86) translate(-12.1 -13.3)">
+        <path d="M3.6 12 L3.4 22 H9.2 L9.6 15 L9.4 12 Z" fill="#fff"/>
+        <circle cx="7.4" cy="8.6" r="4.6" fill="#fff"/>
+        <path d="M10.2 5.8 L20.8 8.6 Q22.1 9.2 20.9 10 L11.8 10.7 Z" fill="#fff"/>
+        <path d="M11.4 10.5 L20.6 10 Q18.2 18.6 11.6 16.6 Q9.4 15.8 8.9 13 Z" fill="#fff"/>
+        <path d="M12 10.55 L20.3 10.05" stroke="#000" stroke-width=".8" stroke-linecap="round"/>
+        <circle cx="7" cy="7.6" r="1.15" fill="#000"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="24" height="24" fill="#fff" mask="url(#m)"/>
+</svg>

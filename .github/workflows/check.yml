@@ -1,0 +1,44 @@
+name: Check
+
+# Compile check for branches: catches platform-specific breakage (macOS and
+# Windows code paths) without cutting a release.
+on:
+  push:
+    branches-ignore:
+      - main
+    tags-ignore:
+      - "**"
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Models are not in the repository; include_bytes! needs them before
+      # cargo check. Same download the release build uses.
+      - name: Fetch OCR models
+        run: bash scripts/fetch-models.sh
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Type-check and compile
+        run: cargo check --manifest-path src-tauri/Cargo.toml
